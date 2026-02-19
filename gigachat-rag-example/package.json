@@ -1,0 +1,18 @@
+{
+    "name": "gigachat-rag",
+    "version": "2.0.0",
+    "type": "module",
+    "description": "RAG system using GigaChat API",
+    "main": "src/index.js",
+    "scripts": {
+        "start": "node src/server.js",
+        "dev": "node --watch src/server.js"
+    },
+    "dependencies": {
+        "dotenv": "^17.2.1",
+        "express": "^5.1.0",
+        "gigachat": "^0.0.14",
+        "multer": "^2.0.2",
+        "langchain": "^0.2.20"
+    }
+}
