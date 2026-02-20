@@ -1,0 +1,18 @@
+{
+    "name": "langchain-gigachat",
+    "version": "2.0.0",
+    "type": "module",
+    "description": "langchain tools example",
+    "main": "src/index.js",
+    "scripts": {
+        "start": "node src/one_tool.js"
+    },
+    "dependencies": {
+        "@langchain/core": "^0.3.80",
+        "dotenv": "^17.3.1",
+        "gigachat": "^0.0.14",
+        "langchain": "^0.2.20",
+        "langchain-gigachat": "^0.0.14",
+        "zod": "^3.25.76"
+    }
+}
