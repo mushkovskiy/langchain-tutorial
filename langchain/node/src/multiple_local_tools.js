@@ -90,8 +90,8 @@ async function processWithTools(llm, messages, maxIterations = 5, currentIterati
 
 async function main() {
 //   const query = "Сколько будет 3 * 12?";
-  const query = "Сколько будет 3 * 12? Какой сейчас год?";
-  // const query = "Сколько будет 3 * 12? Какой сейчас год? Сколько будет 11 + 49?";
+  // const query = "Сколько будет 3 * 12? Какой сейчас год?";
+  const query = "Сколько будет 3 * 12? Какой сейчас год? Сколько будет 11 + 49?";
   // const query = `
   // Сколько будет 3 * 12?
   // Также ответь сколько будет 11 + 49?

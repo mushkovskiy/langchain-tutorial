@@ -47,6 +47,14 @@ async function main() {
 
   printMessages(messages);
 
+  /* 
+  toolCall:
+  {
+    "name": "add",
+    "args": { "a": 3, "b": 12 },
+    "id": "5640c8df-331e-4b88-8947-251cf74c5257" // Уникальный идентификатор вызова
+  }
+   */
   if (Array.isArray(response.tool_calls)) {
     for (const toolCall of response.tool_calls) {
       const selectedTool = toolMap[toolCall.name];
@@ -54,6 +62,14 @@ async function main() {
         continue;
       }
 
+  /* 
+  toolMessage:
+  {
+    "content": "15",
+    "name": "add",
+    "tool_call_id": "5640c8df-331e-4b88-8947-251cf74c5257" // Тот самый ID
+  }
+  */
       const toolMessage = await selectedTool.invoke(toolCall);
       printOneMessage(toolMessage);
       messages.push(toolMessage);
@@ -62,7 +78,7 @@ async function main() {
 
   const result = await llmWithTools.invoke(messages);
   messages.push(result);
-  printOneMessage(result);
+  printMessages([result]);
 }
 
 main().catch((error) => {

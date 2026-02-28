@@ -8,11 +8,13 @@
         "start": "node src/one_tool.js"
     },
     "dependencies": {
+        "@langchain/community": "^0.2.20",
         "@langchain/core": "^0.3.80",
-        "dotenv": "^17.3.1",
+        "dotenv": "^16.4.5",
         "gigachat": "^0.0.14",
         "langchain": "^0.2.20",
         "langchain-gigachat": "^0.0.14",
+        "pg": "^8.19.0",
         "zod": "^3.25.76"
     }
 }
