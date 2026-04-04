@@ -13,6 +13,7 @@ import path from "path";
 import { Agent } from "node:https";
 import { fileURLToPath } from "url";
 import { GigaChat } from "langchain-gigachat";
+import { drawGraph } from "./render_graph.js";
 
 const httpsAgent = new Agent({
   rejectUnauthorized: false,
@@ -310,6 +311,16 @@ const workflow = new StateGraph(ConditionalGraphState)
 // Компиляция графа в исполняемое приложение
 const app = workflow.compile();
 
+/**
+ * Выводит Mermaid-представление графа и ссылку для mermaid.live.
+ */
+async function drawConditionalGraph() {
+  return drawGraph({
+    app,
+    title: "Условный граф агента",
+  });
+}
+
 // --- Запуск графа с одним запросом ---
 async function runConditionalGraph(query) {
   console.log("🚀 Запускаю условный граф LangGraph...");
@@ -343,6 +354,11 @@ async function runConditionalGraph(query) {
 // --- Точка входа: тестовые запросы или один запрос из аргумента CLI ---
 async function main() {
   try {
+    if (process.argv.includes("--draw-graph")) {
+      await drawConditionalGraph();
+      return;
+    }
+
     if (!process.env.GIGACHAT_CREDENTIALS) {
       throw new Error("❌ GIGACHAT_CREDENTIALS не найден в переменных окружения");
     }
@@ -355,10 +371,10 @@ async function main() {
     const testQueries = queryFromCli
       ? [queryFromCli]
       : [
-        "Что такое машинное обучение?",
+        // "Что такое машинное обучение?",
         "Проведи детальный анализ влияния искусственного интеллекта на современную экономику и сравни с предыдущими технологическими революциями",
-        "У меня ошибка в коде, не работает",
-        "Расскажи о последних новостях в IT"
+        // "У меня ошибка в коде, не работает",
+        // "Расскажи о последних новостях в IT"
       ];
 
     for (const query of testQueries) {
@@ -392,5 +408,10 @@ if (isMainModule) {
   main();
 }
 
-export { runConditionalGraph, app, ConditionalGraphState };
+export {
+  runConditionalGraph,
+  drawConditionalGraph,
+  app,
+  ConditionalGraphState,
+};
 

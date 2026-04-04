@@ -1,22 +1,21 @@
 import dotenv from "dotenv";
-import { Agent } from "node:https";
 import { z } from "zod";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import { tool } from "@langchain/core/tools";
 import { GigaChat } from "langchain-gigachat";
 import { printMessages, printOneMessage } from "./message_formatter.js";
-
-dotenv.config();
+import { Agent } from "node:https";
 
 const httpsAgent = new Agent({
   rejectUnauthorized: false,
 });
+dotenv.config();
 
 const model = new GigaChat({
   credentials: process.env.GIGACHAT_CREDENTIALS,
-  httpsAgent,
   scope: "GIGACHAT_API_PERS",
   model: "GigaChat-2",
+  httpsAgent,
 });
 
 const add = tool(
@@ -109,7 +108,6 @@ ${toolDescriptions.join("\n")}
 `;
 
   const initialMessages = [new SystemMessage(systemPrompt), new HumanMessage(query)];
-
   printMessages(initialMessages);
   await processWithTools(llmWithTools, initialMessages);
 }

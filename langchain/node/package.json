@@ -8,13 +8,16 @@
         "start": "node src/one_tool.js"
     },
     "dependencies": {
-        "@langchain/community": "^0.2.20",
-        "@langchain/core": "^0.3.80",
-        "@langchain/langgraph": "^1.2.1",
+        "@inquirer/prompts": "^8.3.2",
+        "@langchain/community": "^0.3.33",
+        "@langchain/core": "^0.3.42",
+        "@langchain/langgraph": "^0.2.53",
+        "@langchain/langgraph-checkpoint-postgres": "^0.0.5",
         "dotenv": "^16.4.5",
         "gigachat": "^0.0.14",
-        "langchain": "^0.2.20",
+        "langchain": "^0.3.19",
         "langchain-gigachat": "^0.0.14",
+        "mermaid": "^11.13.0",
         "pg": "^8.19.0",
         "zod": "^3.25.76"
     }

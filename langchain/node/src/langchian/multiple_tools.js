@@ -1,5 +1,4 @@
 import dotenv from "dotenv";
-import { Agent } from "node:https";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,26 +10,25 @@ import { PGVectorStore } from "@langchain/community/vectorstores/pgvector";
 import { Document } from "langchain/document";
 import { GigaChat, GigaChatEmbeddings } from "langchain-gigachat";
 import { printMessages, printOneMessage } from "./message_formatter.js";
+import { Agent } from "node:https";
 
+const httpsAgent = new Agent({
+  rejectUnauthorized: false,
+});
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const httpsAgent = new Agent({
-  rejectUnauthorized: false,
-});
-
 const model = new GigaChat({
   credentials: process.env.GIGACHAT_CREDENTIALS,
-  httpsAgent,
   scope: "GIGACHAT_API_PERS",
   model: "GigaChat-2",
+  httpsAgent,
 });
 
 const embeddings = new GigaChatEmbeddings({
   credentials: process.env.GIGACHAT_CREDENTIALS,
-  httpsAgent,
   scope: "GIGACHAT_API_PERS",
 });
 const COLLECTION_NAME = "assessment_embeddings";
@@ -304,12 +302,12 @@ const toolMap = Object.fromEntries(
 );
 const llmWithTools = model.bindTools(tools);
 
-async function processWithTools(messages, maxIterations = 5, currentIteration = 0) {
+async function processWithTools(llm, messages, maxIterations = 5, currentIteration = 0) {
   if (currentIteration >= maxIterations) {
-    return llmWithTools.invoke(messages);
+    return llm.invoke(messages);
   }
 
-  const response = await llmWithTools.invoke(messages);
+  const response = await llm.invoke(messages);
   printOneMessage(response);
 
   if (!Array.isArray(response.tool_calls) || response.tool_calls.length === 0) {
@@ -329,17 +327,17 @@ async function processWithTools(messages, maxIterations = 5, currentIteration = 
     messages.push(toolMessage);
   }
 
-  return processWithTools(messages, maxIterations, currentIteration + 1);
+  return processWithTools(llm, messages, maxIterations, currentIteration + 1);
 }
 
 async function main() {
   try {
-    // const query = "Как звали тех кто сидел на скамейке на Патриарших прудах?";
+    const query = "Как звали тех кто сидел на скамейке на Патриарших прудах?";
     // const query = "Сколько будет 3 * 12? Какой сейчас год?";
     // const query = "В течение какого времени предоставляется доступ к учебным материалам?";
     // const query = "Сколько будет 3 * 12? Какой сейчас год? Сколько будет 11 + 49?";
     // const query = "Найди, какой сейчас год, умножь его на 3 и найди в интернете интересные факты о числе.";
-    const query = "Ответь на вопрос: сколько будет (11 + 49) * 6? Используй предоставленные tools.";
+    // const query = "Ответь на вопрос: сколько будет (11 + 49) * 6? Используй предоставленные tools.";
 
     const systemPrompt = `
 Ответь на данные вопросы настолько хорошо, насколько это возможно.
@@ -351,7 +349,7 @@ ${toolDescriptions.join("\n")}
 
     const initialMessages = [new SystemMessage(systemPrompt), new HumanMessage(query)];
     printMessages(initialMessages);
-    await processWithTools(initialMessages);
+    await processWithTools(llmWithTools, initialMessages);
   } finally {
     if (ragStore) {
       await ragStore.end();

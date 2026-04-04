@@ -6,11 +6,13 @@ import { z } from "zod";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
-import { Agent } from "node:https"; 
 import { GigaChat } from "langchain-gigachat";
+import { drawGraph } from "./render_graph.js";
+import { Agent } from "node:https";
+
 const httpsAgent = new Agent({
-    rejectUnauthorized: false,
-  });
+  rejectUnauthorized: false,
+});
 // --- Инициализация путей и переменных окружения ---
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,9 +39,9 @@ async function processUserQuery(state) {
   // Модель GigaChat (официальный клиент langchain-gigachat)
   const model = new GigaChat({
     credentials: process.env.GIGACHAT_CREDENTIALS,
-    httpsAgent,
     model: "GigaChat-2",
     scope: "GIGACHAT_API_PERS",
+    httpsAgent,
   });
 
   // Шаблон диалога: системное сообщение + плейсхолдер для запроса пользователя
@@ -111,6 +113,16 @@ const workflow = new StateGraph(BasicGraphState)
 const app = workflow.compile();
 
 /**
+ * Выводит Mermaid-представление графа и ссылку для mermaid.live.
+ */
+async function drawBasicGraph() {
+  return drawGraph({
+    app,
+    title: "Базовый граф агента",
+  });
+}
+
+/**
  * Запускает граф с одним пользовательским запросом.
  * Формирует начальное состояние и вызывает app.invoke().
  */
@@ -141,6 +153,11 @@ async function runBasicGraph(query) {
  */
 async function main() {
   try {
+    if (process.argv.includes("--draw-graph")) {
+      await drawBasicGraph();
+      return;
+    }
+
     if (!process.env.GIGACHAT_CREDENTIALS) {
       throw new Error("❌ GIGACHAT_CREDENTIALS не найден в переменных окружения");
     }
@@ -193,4 +210,4 @@ if (isRunDirectly) {
   main();
 }
 
-export { runBasicGraph, app, BasicGraphState };
+export { runBasicGraph, drawBasicGraph, app, BasicGraphState };
