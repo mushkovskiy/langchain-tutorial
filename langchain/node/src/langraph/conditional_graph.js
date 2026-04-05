@@ -4,10 +4,9 @@
  * Запуск: node index.js [ "ваш запрос" ] — без аргумента выполняются тестовые запросы.
  */
 
-import { StateGraph, START, END } from "@langchain/langgraph";
+import { StateGraph, START, END, Annotation, messagesStateReducer } from "@langchain/langgraph";
 import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
-import { z } from "zod";
 import dotenv from "dotenv";
 import path from "path";
 import { Agent } from "node:https";
@@ -24,19 +23,19 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, "../../.env") });
 
-// --- Схема состояния графа (Zod) ---
+// --- Схема состояния графа (Annotation) ---
 // Все узлы читают и возвращают обновления этого состояния
-const ConditionalGraphState = z.object({
-  userQuery: z.string().default(""),
-  response: z.string().default(""),
-  messages: z.array(z.any()).default([]),
-  queryType: z.string().default(""),
-  confidence: z.number().default(0),
-  error: z.string().nullable().default(null),
-  retryCount: z.number().default(0),
-  fallbackUsed: z.boolean().default(false),
-  nextStep: z.string().default(""),
-  metadata: z.record(z.any()).default({})
+const ConditionalGraphState = Annotation.Root({
+  userQuery: Annotation({ default: () => "", reducer: (_, next) => next }),
+  response: Annotation({ default: () => "", reducer: (_, next) => next }),
+  messages: Annotation({ default: () => [], reducer: messagesStateReducer }),
+  queryType: Annotation({ default: () => "", reducer: (_, next) => next }),
+  confidence: Annotation({ default: () => 0, reducer: (_, next) => next }),
+  error: Annotation({ default: () => null, reducer: (_, next) => next }),
+  retryCount: Annotation({ default: () => 0, reducer: (_, next) => next }),
+  fallbackUsed: Annotation({ default: () => false, reducer: (_, next) => next }),
+  nextStep: Annotation({ default: () => "", reducer: (_, next) => next }),
+  metadata: Annotation({ default: () => ({}), reducer: (prev, next) => ({ ...prev, ...next }) }),
 });
 
 // --- Узел: валидация и классификация запроса ---

@@ -1,8 +1,7 @@
 
-import { StateGraph, START, END } from "@langchain/langgraph";
+import { StateGraph, START, END, Annotation, messagesStateReducer } from "@langchain/langgraph";
 import { ChatPromptTemplate } from "@langchain/core/prompts";
 import { HumanMessage, AIMessage } from "@langchain/core/messages";
-import { z } from "zod";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -20,13 +19,16 @@ const __dirname = path.dirname(__filename);
 const ENV_PATH = path.resolve(__dirname, "../../.env");
 dotenv.config({ path: ENV_PATH });
 
-// --- Схема состояния графа (Zod) ---
-// Описывает, какие поля есть у состояния и как они валидируются
-const BasicGraphState = z.object({
-  userQuery: z.string().default(""),
-  response: z.string().default(""),
-  messages: z.array(z.any()).default([]),
-  metadata: z.record(z.any()).default({}),
+// --- Схема состояния графа (Annotation) ---
+// Описывает, какие поля есть у состояния и как они объединяются между узлами
+const BasicGraphState = Annotation.Root({
+  userQuery: Annotation({ default: () => "", reducer: (_, next) => next }),
+  response: Annotation({ default: () => "", reducer: (_, next) => next }),
+  messages: Annotation({
+    default: () => [],
+    reducer: messagesStateReducer,
+  }),
+  metadata: Annotation({ default: () => ({}), reducer: (prev, next) => ({ ...prev, ...next }) }),
 });
 
 /**
@@ -104,6 +106,7 @@ async function processUserQuery(state) {
 // 1. Создаём граф с заданной схемой состояния
 // 2. Добавляем один узел "process_query"
 // 3. Задаём рёбра: START → process_query → END
+
 const workflow = new StateGraph(BasicGraphState)
   .addEdge(START, "process_query")
   .addNode("process_query", processUserQuery)

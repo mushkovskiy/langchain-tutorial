@@ -2,8 +2,8 @@
  * Демонстрация Deep Agents (LangChain): планирование, инструменты и HITL.
  * Связь с темой «9 — Лучшие практики AI-агентов, HITL, fallback».
  *
- * Запуск: node index.js "Ваш запрос"
- * Без интерактива (автоподтверждение): DEEP_AGENTS_AUTO_APPROVE=1 node index.js "Запрос"
+ * Запуск: node deep_agent.js "Ваш запрос"
+ * Без интерактива (автоподтверждение): DEEP_AGENTS_AUTO_APPROVE=1 node deep_agent.js "Запрос"
  */
 
 import { createDeepAgent } from "deepagents";
@@ -19,13 +19,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 // Определение __dirname для ES-модулей и загрузка .env из родительской папки
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-dotenv.config({ path: path.resolve(__dirname, "../.env") });
-
-// Включение трейсинга LangSmith только при наличии API-ключа (иначе 403 при отправке трейсов)
-if (process.env.LANGCHAIN_API_KEY) {
-  process.env.LANGCHAIN_TRACING_V2 = "true";
-  process.env.LANGCHAIN_PROJECT ??= "default";
-}
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 
 // =============================================================================
 // Инструменты агента
@@ -70,16 +64,14 @@ const sendNotification = tool(
 /** Checkpointer обязателен для human-in-the-loop (сохранение состояния при паузе). */
 const checkpointer = new MemorySaver();
 
-/** Модель: OpenAI-совместимый API (как в остальных примерах 9-day). */
+/** Модель: ChatOpenAI через VseGPT (OpenAI-совместимый API). */
 function createModel() {
   return new ChatOpenAI({
-    modelName: "gpt-5.2",
-    temperature: 0.5,
-    maxTokens: 1024,
-    openAIApiKey: process.env.OPENAI_API_KEY,
-    configuration: process.env.OPENAI_BASE_URL
-      ? { baseURL: process.env.OPENAI_BASE_URL }
-      : undefined,
+    model: "openai/gpt-4.1-mini",
+    apiKey: process.env.VSE_GPT_API_KEY,
+    configuration: {
+      baseURL: "https://api.vsegpt.ru/v1",
+    },
   });
 }
 
@@ -92,9 +84,9 @@ async function getAgent() {
       model: createModel(),
       tools: [getWeather, sendNotification],
       systemPrompt:
-        "Ты полезный ассистент. Отвечай кратко на русском. " +
-        "Для погоды используй get_weather. " +
-        "Если пользователь просит отправить уведомление — используй send_notification (перед отправкой потребуется подтверждение человека).",
+      "Ты полезный ассистент. Отвечай кратко на русском. " +
+      "Для погоды используй инструмент get_weather. " +
+      "Для отправки уведомлений всегда используй инструмент send_notification — вызывай его немедленно, не спрашивая подтверждения у пользователя.",
       interruptOn: {
         send_notification: true, // Пауза перед вызовом — решение человека (approve/reject/edit)
       },
@@ -217,9 +209,9 @@ const EXIT_DELAY_MS = 250;
 
 async function main() {
   try {
-    if (!process.env.OPENAI_API_KEY) {
+    if (!process.env.VSE_GPT_API_KEY) {
       throw new Error(
-        "OPENAI_API_KEY не найден. Добавьте ключ в .env в папке node (code/week-3/9-day/node/.env)."
+        "VSE_GPT_API_KEY не найден. Добавьте ключ в .env файл."
       );
     }
 
