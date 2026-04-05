@@ -1,6 +1,6 @@
 /**
  * Human-in-the-loop (HITL) граф на LangGraph JS.
- * Низкоуровневая реализация — аналог human_in_the_loop.py.
+ * Низкоуровневая реализация HITL-паттерна на LangGraph JS.
  *
  * Граф:
  *   START → chatbot → [если tool_calls] → human_review_node --interrupt--> run_tool → chatbot → END
@@ -11,11 +11,10 @@
  *   update    — заменить аргументы вызова на введённые пользователем
  *   feedback  — отменить вызов, отправить текстовый комментарий обратно в LLM
  *
- * Запуск: node src/langraph/hitl_review_node.js "Ваш запрос"
+ * Запуск:       node src/langraph/hitl_review_node.js "Ваш запрос"
+ * Возобновление: node src/langraph/hitl_review_node.js hitl-<id>
+ *            или: node src/langraph/hitl_review_node.js "Ваш запрос" hitl-<id>
  */
-// Импортируем утилиту для конвертации (добавь в начало файла, если нет)
-import { convertToOpenAITool } from "@langchain/core/utils/function_calling";
-
 import {
   StateGraph,
   START,
@@ -30,6 +29,7 @@ import { HumanMessage, AIMessage, ToolMessage } from "@langchain/core/messages";
 import { GigaChat } from "langchain-gigachat";
 import { select, input } from "@inquirer/prompts";
 import { Agent } from "node:https";
+import { randomUUID } from "node:crypto";
 import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -57,6 +57,32 @@ const toolMap = Object.fromEntries(tools.map((t) => [t.name, t]));
 const llmWithTools = llm.bindTools(tools);
 
 ///////////////////////////////////////////
+///  УТИЛИТА: ЛОГИРОВАНИЕ СТЕЙТА        ///
+///////////////////////////////////////////
+
+/**
+ * Выводит снимок стейта — количество сообщений и роль каждого.
+ * Помогает отследить, как меняется история сообщений между узлами.
+ */
+function logState(nodeName, state) {
+  const summary = state.messages.map((m, i) => {
+    const role = m.constructor?.name ?? "Message";
+    const toolCallInfo =
+      m.tool_calls?.length
+        ? ` [tool_calls: ${m.tool_calls.map((tc) => `${tc.name}(${JSON.stringify(tc.args)})`).join(", ")}]`
+        : "";
+    const content =
+      typeof m.content === "string" && m.content
+        ? ` "${m.content.slice(0, 60)}${m.content.length > 60 ? "…" : ""}"`
+        : "";
+    return `  [${i}] ${role}${toolCallInfo}${content}`;
+  });
+
+  console.log(`\n📊 Стейт на входе в [${nodeName}] — сообщений: ${state.messages.length}`);
+  summary.forEach((line) => console.log(line));
+}
+
+///////////////////////////////////////////
 ///  ФУНКЦИИ-УЗЛЫ (ВЕРШИНЫ) ГРАФА       ///
 ///////////////////////////////////////////
 
@@ -65,7 +91,19 @@ const llmWithTools = llm.bindTools(tools);
  * Вызывает LLM. Если LLM решает использовать инструмент — в ответе будут tool_calls.
  */
 async function chatbot(state) {
+  logState("chatbot", state);
+
   const response = await llmWithTools.invoke(state.messages);
+
+  if (response.tool_calls?.length) {
+    console.log(`\n🤖 LLM запросила вызов инструментов:`);
+    response.tool_calls.forEach((tc) => {
+      console.log(`   • ${tc.name} | args: ${JSON.stringify(tc.args)} | id: ${tc.id}`);
+    });
+  } else {
+    console.log(`\n🤖 LLM вернула текстовый ответ (без tool_calls)`);
+  }
+
   return { messages: [response] };
 }
 
@@ -80,8 +118,15 @@ async function chatbot(state) {
  *   "feedback"  → возвращаемся в chatbot с фейковой ошибкой + комментарием пользователя
  */
 async function humanReviewNode(state) {
+  logState("human_review_node", state);
+
   const lastMessage = state.messages[state.messages.length - 1];
   const toolCall = lastMessage.tool_calls[lastMessage.tool_calls.length - 1];
+
+  console.log(`\n🔎 toolCall на рассмотрение человека:`);
+  console.log(`   • Инструмент : ${toolCall.name}`);
+  console.log(`   • Аргументы  : ${JSON.stringify(toolCall.args)}`);
+  console.log(`   • ID вызова  : ${toolCall.id}`);
 
   // Прерываем граф: снаружи придёт событие __interrupt__ с этими данными.
   // При resume() — interrupt() вернёт { action, payload } от пользователя.
@@ -91,9 +136,11 @@ async function humanReviewNode(state) {
   });
 
   const { action, payload } = humanReview;
+  console.log(`\n👤 Решение человека: action="${action}", payload=${JSON.stringify(payload)}`);
 
   // --- Одобрить вызов как есть ---
   if (action === "continue") {
+    console.log(`   ➜ аргументы не изменились: ${JSON.stringify(toolCall.args)}`);
     return new Command({ goto: "run_tool" });
   }
 
@@ -101,13 +148,14 @@ async function humanReviewNode(state) {
   // Создаём новое AI-сообщение с тем же id, чтобы messagesStateReducer
   // заменил оригинальное сообщение, а не добавил новое поверх.
   if (action === "update") {
+    console.log(`   ➜ аргументы до   : ${JSON.stringify(toolCall.args)}`);
+    console.log(`   ➜ аргументы после: ${JSON.stringify(payload)}`);
     const updatedMessage = new AIMessage({
       content: lastMessage.content,
       tool_calls: [
         {
           id: toolCall.id,
           name: toolCall.name,
-          // Здесь то, что ввёл человек вместо оригинального запроса LLM
           args: payload,
         },
       ],
@@ -123,12 +171,13 @@ async function humanReviewNode(state) {
   // Порядок сообщений в истории: AI (tool_calls) → ToolMessage → HumanMessage.
   // Без фейкового ToolMessage API GigaChat вернёт ошибку формата истории.
   if (action === "feedback") {
+    console.log(`   ➜ вызов отклонён, фидбэк для LLM: "${Object.values(payload)[0]}"`);
     const fakeToolError = new ToolMessage({
-      content: "Error: user provided extra feedback",
+      content: `Tool call cancelled by user. User feedback: ${Object.values(payload)[0]}`,
       name: toolCall.name,
       tool_call_id: toolCall.id,
     });
-    const humanFeedbackMessage = new HumanMessage(payload.query);
+    const humanFeedbackMessage = new HumanMessage(Object.values(payload)[0]);
     return new Command({
       goto: "chatbot",
       update: { messages: [fakeToolError, humanFeedbackMessage] },
@@ -142,6 +191,8 @@ async function humanReviewNode(state) {
  * Результаты добавляет в историю как ToolMessage.
  */
 async function runTool(state) {
+  logState("run_tool", state);
+
   const lastMessage = state.messages[state.messages.length - 1];
   const newMessages = [];
 
@@ -149,10 +200,14 @@ async function runTool(state) {
     const selectedTool = toolMap[toolCall.name.toLowerCase()];
     if (!selectedTool) continue;
 
+    console.log(`\n⚙️  Вызов инструмента: ${toolCall.name}(${JSON.stringify(toolCall.args)})`);
     const result = await selectedTool.invoke(toolCall.args);
+    const content = typeof result === "string" ? result : JSON.stringify(result);
+    console.log(`   ✅ Результат: ${content.slice(0, 120)}${content.length > 120 ? "…" : ""}`);
+
     newMessages.push(
       new ToolMessage({
-        content: typeof result === "string" ? result : JSON.stringify(result),
+        content,
         name: toolCall.name,
         tool_call_id: toolCall.id,
       })
@@ -192,7 +247,7 @@ const graphBuilder = new StateGraph(MessagesAnnotation)
 ///////////////////////////////////////////
 
 /**
- * Показывает интерактивное меню (аналог Python questionary.select).
+ * Показывает интерактивное меню для выбора действия человека.
  * Возвращает { action, payload }.
  */
 async function getHumanInput() {
@@ -220,27 +275,12 @@ async function getHumanInput() {
 }
 
 ///////////////////////////////////////////
-///  ВСПОМОГАТЕЛЬНАЯ: ВЫВОД СООБЩЕНИЯ  ///
-///////////////////////////////////////////
-
-function printMessage(msg) {
-  const role = msg.constructor?.name ?? "Message";
-  const content =
-    msg.content ||
-    (msg.tool_calls ? JSON.stringify(msg.tool_calls) : "(пусто)");
-  console.log(`  [${role}]: ${content}`);
-}
-
-///////////////////////////////////////////
 ///  ОСНОВНОЙ ЦИКЛ ВЫПОЛНЕНИЯ ГРАФА    ///
 ///////////////////////////////////////////
 
 /**
  * Запускает граф и обрабатывает прерывания в цикле while.
  * После каждого прерывания спрашивает человека и возобновляет граф.
- *
- * В отличие от Python-версии используем while-цикл вместо рекурсии —
- * это идиоматичнее для async/await в JS.
  */
 async function runGraph(graph, initialInput, config) {
   let currentInput = initialInput;
@@ -256,8 +296,6 @@ async function runGraph(graph, initialInput, config) {
 
     for await (const event of stream) {
       for (const [eventName, value] of Object.entries(event)) {
-        console.log(`\n🔴 ${eventName}`);
-
         // Обработка прерывания
         if (eventName === "__interrupt__") {
           wasInterrupted = true;
@@ -266,28 +304,19 @@ async function runGraph(graph, initialInput, config) {
             : value?.value;
 
           if (interruptData) {
+            console.log(`\n⏸️  ПАУЗА — граф ждёт решения человека`);
             console.log(`❓ ${interruptData.question}`);
             console.log(`🛠️  Инструмент: ${interruptData.toolCall.name}`);
-            console.log(
-              `📝 Аргументы: ${JSON.stringify(interruptData.toolCall.args)}`
-            );
+            console.log(`📝 Аргументы: ${JSON.stringify(interruptData.toolCall.args)}`);
 
             const { action, payload } = await getHumanInput();
-            console.log(`👤 Выбрано действие: ${action}`);
-            if (payload) console.log(`✏️  Дополнительный ввод: ${payload}`);
 
+            const originalArgKey = Object.keys(interruptData.toolCall.args)[0];
             resumeCommand = new Command({
-              resume: { action, payload: { query: payload } },
+              resume: { action, payload: { [originalArgKey]: payload } },
             });
           }
           break;
-        }
-
-        // Вывод обычных сообщений
-        if (value?.messages?.length) {
-          for (const msg of value.messages) {
-            printMessage(msg);
-          }
         }
       }
 
@@ -300,6 +329,31 @@ async function runGraph(graph, initialInput, config) {
     // Иначе возобновляем с ответом пользователя
     currentInput = resumeCommand;
   }
+}
+
+///////////////////////////////////////////
+///  ВЫВОД ИТОГОВОГО ОТВЕТА            ///
+///////////////////////////////////////////
+
+/**
+ * Выводит финальный текстовый ответ LLM после завершения графа.
+ * Берём последнее AIMessage без tool_calls — это и есть итог.
+ */
+async function printMessage(graph, config) {
+  const finalState = await graph.getState(config);
+  const messages = finalState.values?.messages ?? [];
+  const lastAi = [...messages]
+    .reverse()
+    .find((m) => m.constructor?.name === "AIMessage" && !m.tool_calls?.length);
+
+  console.log("\n==========================================");
+  if (lastAi) {
+    console.log("🤖 Итоговый ответ:\n");
+    console.log(lastAi.content);
+  } else {
+    console.log("⚠️  Итоговый ответ не найден.");
+  }
+  console.log("==========================================\n");
 }
 
 ///////////////////////////////////////////
@@ -328,33 +382,39 @@ async function main() {
     console.warn("Не удалось отрисовать граф:", e.message);
   }
 
-  const config = { configurable: { thread_id: "hitl-js-27" } };
+  // CLI: node script.js "запрос"
+  //      node script.js "запрос" hitl-abc12345
+  //      node script.js hitl-abc12345
+  const args = process.argv.slice(2);
+  const threadArg = args.find((a) => a.startsWith("hitl-"));
+  const queryArg = args.find((a) => !a.startsWith("hitl-"));
+
+  const threadId = threadArg ?? `hitl-${randomUUID().slice(0, 8)}`;
+  const config = { configurable: { thread_id: threadId } };
 
   const userInput =
-    process.argv[2] ?? "Найди информацию о последних событиях в мире ИИ";
+    queryArg ?? "Найди информацию о последних событиях в мире ИИ";
 
   // Получаем текущее состояние графа из базы данных
   const currentState = await graph.getState(config);
 
   let initialInput;
 
-  // Проверяем, есть ли незавершенные задачи с прерываниями
   const isInterrupted =
     currentState.tasks &&
     currentState.tasks.some((t) => t.interrupts && t.interrupts.length > 0);
 
   if (isInterrupted) {
-    console.log(
-      "\n⚠️ Граф был прерван в прошлый раз. Возобновляем с сохраненного состояния..."
-    );
+    console.log(`\n⚠️  Граф (thread: ${threadId}) был прерван в прошлый раз. Возобновляем...`);
     initialInput = null;
   } else {
-    console.log(`\n🧑 Human: ${userInput}`);
+    console.log(`\n🧵 Thread ID: ${threadId}`);
+    console.log(`🧑 Human: ${userInput}`);
     initialInput = { messages: [new HumanMessage(userInput)] };
   }
 
   await runGraph(graph, initialInput, config);
-
+  await printMessage(graph, config);
 }
 
 main().catch((err) => {
