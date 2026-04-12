@@ -1,15 +1,16 @@
 /**
- * Human-in-the-loop (HITL) граф на LangGraph JS.
+ * Human-in-the-loop (HITL) граф на LangGraph JS с поддержкой Time Travel.
  * Низкоуровневая реализация HITL-паттерна на LangGraph JS.
  *
  * Граф:
  *   START → chatbot → [если tool_calls] → human_review_node --interrupt--> run_tool → chatbot → END
  *                   → [если нет tool_calls] → END
  *
- * Три сценария после прерывания:
+ * Четыре сценария после прерывания:
  *   continue  — одобрить вызов инструмента как есть
  *   update    — заменить аргументы вызова на введённые пользователем
  *   feedback  — отменить вызов, отправить текстовый комментарий обратно в LLM
+ *   rewind    — перемотать граф к выбранному чекпоинту и переиграть выполнение (time travel)
  *
  * Запуск:       node src/langraph/hitl_review_node.js "Ваш запрос"
  * Возобновление: node src/langraph/hitl_review_node.js hitl-<id>
@@ -257,6 +258,7 @@ async function getHumanInput() {
       { name: "continue — продолжить выполнение", value: "continue" },
       { name: "update   — изменить аргументы вызова", value: "update" },
       { name: "feedback — оставить комментарий для ИИ", value: "feedback" },
+      { name: "rewind   — перемотать к предыдущему чекпоинту (time travel)", value: "rewind" },
     ],
   });
 
@@ -275,28 +277,98 @@ async function getHumanInput() {
 }
 
 ///////////////////////////////////////////
+///  ВЫБОР ЧЕКПОИНТА (TIME TRAVEL)     ///
+///////////////////////////////////////////
+
+/**
+ * Получает историю чекпоинтов и предлагает пользователю выбрать,
+ * к какому из них вернуться (rewind / replay).
+ *
+ * Чекпоинты отображаются в обратном хронологическом порядке (новые первые).
+ * Возвращает конфиг выбранного чекпоинта или null, если история пуста.
+ */
+async function selectCheckpoint(graph, config) {
+  const states = [];
+  for await (const state of graph.getStateHistory(config)) {
+    states.push(state);
+  }
+
+  console.log(`\n📚 getStateHistory вернул ${states.length} чекпоинтов:`);
+  states.forEach((s, i) => {
+    console.log(`\n  ── Чекпоинт [${i}] ──`);
+    console.log(`     checkpoint_id : ${s.config?.configurable?.checkpoint_id ?? "—"}`);
+    console.log(`     next          : [${s.next?.join(", ") ?? "—"}]`);
+    console.log(`     сообщений     : ${s.values?.messages?.length ?? 0}`);
+    console.log(`     metadata.step : ${s.metadata?.step ?? "—"}`);
+    console.log(`     metadata.source: ${s.metadata?.source ?? "—"}`);
+    console.log(`     tasks         : ${JSON.stringify(s.tasks?.map((t) => ({ name: t.name, interrupts: t.interrupts?.length })))}`);
+    console.log(`     parentConfig  : ${s.parentConfig?.configurable?.checkpoint_id ?? "нет"}`);
+  });
+
+  if (states.length === 0) {
+    console.log("⚠️  История чекпоинтов пуста — нечего перематывать.");
+    return null;
+  }
+
+  const choices = states.map((state, i) => {
+    const next = state.next?.length ? state.next.join(", ") : "завершён";
+    const msgCount = state.values?.messages?.length ?? 0;
+    const checkpointId =
+      state.config?.configurable?.checkpoint_id?.slice(0, 8) ?? "—";
+    return {
+      name: `[${i}] next: [${next}] | сообщений: ${msgCount} | checkpoint: ${checkpointId}…`,
+      value: i,
+    };
+  });
+
+  const selectedIndex = await select({
+    message: "⏪ Выберите чекпоинт для перемотки:",
+    choices,
+  });
+
+  const selected = states[selectedIndex];
+  console.log(
+    `\n🔄 Перемотка к чекпоинту: ${selected.config?.configurable?.checkpoint_id}`
+  );
+  console.log(`   next: [${selected.next?.join(", ") ?? "—"}]`);
+
+  return selected;
+}
+
+///////////////////////////////////////////
 ///  ОСНОВНОЙ ЦИКЛ ВЫПОЛНЕНИЯ ГРАФА    ///
 ///////////////////////////////////////////
 
 /**
  * Запускает граф и обрабатывает прерывания в цикле while.
  * После каждого прерывания спрашивает человека и возобновляет граф.
+ *
+ * При выборе "rewind" граф перематывается к выбранному чекпоинту
+ * и переигрывается оттуда (time travel / replay).
  */
 async function runGraph(graph, initialInput, config) {
+  // threadConfig хранит только thread_id — без checkpoint_id.
+  // Он никогда не меняется и используется:
+  //   1. В selectCheckpoint — чтобы getStateHistory видел всю историю потока.
+  //   2. При resume (continue/update/feedback) — чтобы LangGraph брал последний
+  //      прерванный чекпоинт, а не тот, с которого делали rewind.
+  const threadConfig = config;
+
   let currentInput = initialInput;
+  let currentConfig = config;
 
   while (true) {
     let wasInterrupted = false;
     let resumeCommand = null;
+    let rewindConfig = null;
 
     const stream = await graph.stream(currentInput, {
-      ...config,
+      ...currentConfig,
       streamMode: "updates",
     });
 
     for await (const event of stream) {
       for (const [eventName, value] of Object.entries(event)) {
-        // Обработка прерывания
         if (eventName === "__interrupt__") {
           wasInterrupted = true;
           const interruptData = Array.isArray(value)
@@ -311,10 +383,19 @@ async function runGraph(graph, initialInput, config) {
 
             const { action, payload } = await getHumanInput();
 
-            const originalArgKey = Object.keys(interruptData.toolCall.args)[0];
-            resumeCommand = new Command({
-              resume: { action, payload: { [originalArgKey]: payload } },
-            });
+            if (action === "rewind") {
+              // Всегда передаём threadConfig — иначе после rewind getStateHistory
+              // видит только один чекпоинт (тот, к которому откатились).
+              const selectedState = await selectCheckpoint(graph, threadConfig);
+              if (selectedState) {
+                rewindConfig = selectedState.config;
+              }
+            } else {
+              const originalArgKey = Object.keys(interruptData.toolCall.args)[0];
+              resumeCommand = new Command({
+                resume: { action, payload: { [originalArgKey]: payload } },
+              });
+            }
           }
           break;
         }
@@ -323,11 +404,18 @@ async function runGraph(graph, initialInput, config) {
       if (wasInterrupted) break;
     }
 
-    // Если прерываний больше не было — граф завершился
     if (!wasInterrupted) break;
 
-    // Иначе возобновляем с ответом пользователя
-    currentInput = resumeCommand;
+    if (rewindConfig) {
+      // Time travel: для этого одного стрима используем checkpoint_id.
+      currentInput = null;
+      currentConfig = rewindConfig;
+    } else {
+      // Resume (continue/update/feedback): сбрасываем на threadConfig,
+      // чтобы LangGraph нашёл актуальный прерванный чекпоинт, а не старый rewind.
+      currentInput = resumeCommand;
+      currentConfig = threadConfig;
+    }
   }
 }
 
